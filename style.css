@@ -1,0 +1,269 @@
+/* Disclosure Desk. Ledger paper, dark ink, and one stamp. No web fonts: the stacks below are on every system. */
+:root {
+  --bg: #edf2ee; --panel: #fbfcfa; --text: #14231f; --muted: #586864; --line: #d2dbd5;
+  --accent: #2c3cae; --buy: #0b6a43; --buy-bg: #dcefe4; --sell: #a3261e; --sell-bg: #f7e0dc; --warn: #7a5200; --warn-bg: #faeecd;
+  --serif: Charter, "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif;
+  --sans: Seravek, "Gill Sans Nova", Ubuntu, Calibri, "DejaVu Sans", source-sans-pro, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0c1312; --panel: #131c1a; --text: #e2e9e5; --muted: #94a29e; --line: #26312e;
+    --accent: #a5aeff; --buy: #5ccb95; --buy-bg: #12301f; --sell: #ff9087; --sell-bg: #3a1a17; --warn: #edc063; --warn-bg: #2d2511;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0c1312; --panel: #131c1a; --text: #e2e9e5; --muted: #94a29e; --line: #26312e;
+  --accent: #a5aeff; --buy: #5ccb95; --buy-bg: #12301f; --sell: #ff9087; --sell-bg: #3a1a17; --warn: #edc063; --warn-bg: #2d2511;
+}
+* { box-sizing: border-box; }
+html { color-scheme: light dark; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--sans); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hidden { position: absolute; width: 1px; height: 1px; opacity: 0; }
+
+/* ---------- header ---------- */
+header { position: sticky; top: 0; z-index: 2; background: var(--panel); border-bottom: 1px solid var(--line); }
+.bar { display: flex; align-items: center; gap: 10px; padding: 10px 16px 4px; max-width: 1240px; margin: 0 auto; }
+.brand { font: 700 19px/1.2 var(--serif); letter-spacing: -.01em; white-space: nowrap; }
+.status { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grow { flex: 1; }
+nav { display: flex; gap: 2px; overflow-x: auto; padding: 0 10px; max-width: 1240px; margin: 0 auto; scrollbar-width: none; }
+nav::-webkit-scrollbar { display: none; }
+nav a { padding: 8px 10px 7px; white-space: nowrap; color: var(--muted); text-decoration: none; border-bottom: 3px solid transparent; }
+nav a:hover { color: var(--text); text-decoration: none; }
+nav a.on { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+nav .count { margin-left: 6px; padding: 0 6px; border-radius: 9px; background: var(--accent); color: var(--panel); font: 600 12px/18px var(--sans); display: inline-block; vertical-align: 1px; }
+.dot { display: inline-block; width: 8px; height: 8px; margin-left: 6px; border-radius: 50%; background: var(--warn); vertical-align: middle; }
+
+/* ---------- controls ---------- */
+button, select, input, .button { font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 11px; }
+button, .button { cursor: pointer; }
+button:hover:not(:disabled), .button:hover { border-color: var(--text); text-decoration: none; }
+button:disabled { opacity: .5; cursor: default; }
+a.button, button.primary { display: inline-block; background: var(--text); color: var(--panel); border-color: var(--text); font-weight: 600; padding: 8px 16px; }
+input[type="search"] { min-width: 0; width: 230px; }
+input[type="checkbox"] { padding: 0; }
+label { white-space: nowrap; }
+.tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+.tools select[aria-label=seat] { max-width: min(100%, 360px); } /* committee names are long */
+.tools h1 { margin: 0 8px 0 0; }
+.seg { display: inline-flex; flex-wrap: wrap; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 6px 6px 0; }
+.seg button.on { background: var(--text); color: var(--panel); border-color: var(--text); position: relative; }
+
+/* ---------- text ---------- */
+main, footer { padding: 20px 16px; max-width: 1240px; margin: 0 auto; }
+footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); }
+h1 { font: 700 26px/1.2 var(--serif); letter-spacing: -.01em; margin: 0 0 8px; }
+h2 { font: 700 18px/1.3 var(--serif); margin: 28px 0 8px; }
+p { margin: 0 0 12px; max-width: 72ch; }
+.lede { font-size: 16px; color: var(--muted); max-width: 68ch; }
+.muted { color: var(--muted); }
+.sub { display: block; color: var(--muted); font-size: 13px; }
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.note { margin: 0 0 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); max-width: none; }
+.note.warn { color: var(--warn); background: var(--warn-bg); border-color: transparent; }
+.since p { margin: 0 0 6px; max-width: none; }
+.since p:last-child { margin: 0; }
+.since .warn { color: var(--warn); }
+.pos, .buy { color: var(--buy); } .neg, .sell { color: var(--sell); }
+details { margin: 0 0 12px; }
+summary { cursor: pointer; color: var(--accent); width: fit-content; }
+.report { border-bottom: 1px solid var(--line); padding: 8px 0; margin: 0; }
+.report summary { color: var(--text); width: auto; }
+.report[open] summary { margin-bottom: 8px; }
+ul.plain { margin: 0 0 12px; padding-left: 20px; max-width: 72ch; }
+ul.plain li { margin-bottom: 6px; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 16px; }
+dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.record { font-size: 16px; }
+.record strong { font: 700 20px var(--serif); }
+
+/* ---------- tags ---------- */
+.tag { display: inline-block; font-size: 12px; line-height: 16px; border: 1px solid currentColor; border-radius: 4px; padding: 0 5px; margin-left: 6px; color: var(--muted); white-space: nowrap; }
+.tag.late { color: var(--warn); }
+.tag.pattern { color: var(--accent); }
+.tag.best { color: var(--accent); }
+.seg button .tag { color: inherit; }
+.tag.kind { margin: 0 6px 0 0; }
+.side { display: inline-block; min-width: 62px; margin-right: 8px; padding: 0 8px; border-radius: 4px; font-weight: 600; font-size: 13px; line-height: 22px; text-align: center; background: var(--line); color: var(--text); }
+.side.buy { background: var(--buy-bg); color: var(--buy); }
+.side.sell { background: var(--sell-bg); color: var(--sell); }
+.tk { font: 600 14px var(--mono); }
+.meter { display: inline-flex; gap: 2px; margin-right: 8px; vertical-align: -1px; }
+.meter i { width: 5px; height: 12px; border-radius: 1px; background: var(--line); }
+.meter i.on { background: var(--text); }
+td .bar { display: inline-block; height: 8px; margin-right: 8px; padding: 0; border-radius: 2px; background: var(--buy); vertical-align: 1px; }
+td .bar.neg { background: var(--sell); }
+
+/* ---------- tables ---------- */
+.scroll { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 9px 14px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+tbody tr:hover { background: color-mix(in srgb, var(--line) 30%, transparent); }
+th { position: sticky; top: 0; font-size: 13px; font-weight: 600; color: var(--muted); background: var(--panel); white-space: nowrap; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+.num, td.date { font-variant-numeric: tabular-nums; }
+td.date { white-space: nowrap; }
+td.strong { font-weight: 700; }
+td.asset, .c-trade { min-width: 200px; }
+.c-trade .asset { overflow-wrap: anywhere; }
+.c-who a { font-weight: 600; }
+.c-amt, .c-time, .c-src { white-space: nowrap; }
+td.name { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td.result strong { font: 700 20px var(--serif); display: block; }
+td.result .tag { margin: 4px 0 0; }
+/* Watchlist: the header row stays under the page header. A scroll box would stop that, so it is off where the table fits. */
+.watch th { top: var(--head, 0); z-index: 1; }
+.watch td { white-space: nowrap; }
+.watch td.name { max-width: 220px; } /* the full name is in the tooltip */
+.watch th { white-space: normal; } /* "Filers with buys" on two lines: the numbers below are short */
+@media (min-width: 1200px) { .watch { overflow: visible; } .watch th:first-child { border-top-left-radius: 8px; } .watch th:last-child { border-top-right-radius: 8px; } }
+
+/* ---------- Today ---------- */
+.hero { display: flex; gap: 24px; align-items: center; justify-content: space-between; padding: 12px 0 24px; }
+.hero h1 { font-size: clamp(28px, 5vw, 44px); line-height: 1.1; max-width: 16ch; margin-bottom: 12px; }
+.stamp { flex: none; display: grid; justify-items: center; gap: 2px; padding: 12px 18px; border: 3px double var(--accent); border-radius: 6px; color: var(--accent);
+  transform: rotate(-4deg); font: 600 12px/1.3 var(--mono); text-transform: uppercase; letter-spacing: .08em; }
+.stamp strong { font: 700 22px/1.2 var(--serif); letter-spacing: 0; text-transform: none; }
+.guide { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 6px; padding: 14px 18px; margin: 0 0 20px; }
+.guide h2 { margin-top: 0; }
+.guide ol { margin: 0 0 12px; padding-left: 22px; max-width: 72ch; }
+.guide li { margin-bottom: 4px; }
+.panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; margin: 0 0 20px; }
+.panels section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; display: flex; flex-direction: column; }
+.panels h2 { margin-top: 0; }
+.panels .more { margin: auto 0 0; padding-top: 8px; }
+.rank, .states { list-style: none; margin: 0 0 12px; padding: 0; }
+.rank li { display: grid; grid-template-columns: 56px 1fr auto; gap: 8px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.rank li:last-child, .states li:last-child { border-bottom: 0; }
+.rank .asset { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.states li { display: flex; gap: 12px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.state { flex: none; width: 120px; font-weight: 600; }
+.state.ok { color: var(--buy); } .state.bad { color: var(--warn); }
+.state::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: currentColor; }
+dl.screens { margin-top: 10px; }
+
+/* ---------- My trades ---------- */
+dl.totals { grid-template-columns: max-content max-content; }
+dl.totals dd { font: 700 18px var(--serif); text-align: right; }
+form.entry { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin: 0 0 12px; }
+.field { display: grid; gap: 3px; font-size: 13px; color: var(--muted); white-space: normal; }
+.field input, .field select { font-size: 15px; color: var(--text); }
+.field input[type="number"] { width: 110px; }
+.field.grow { flex: 1 1 220px; }
+th button.sort { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; text-align: inherit; }
+tr.kb { outline: 2px solid var(--accent); outline-offset: -2px; }
+#keys { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); padding: 16px 20px; max-width: calc(100vw - 32px); box-sizing: border-box; }
+#keys::backdrop { background: rgb(0 0 0 / .35); }
+#keys h2 { margin-top: 0; }
+#keys dl { grid-template-columns: max-content 1fr; gap: 6px 12px; }
+kbd { font: 600 13px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; background: var(--bg); }
+.seats { margin: 0 0 8px; padding-left: 20px; }
+.seats li { padding: 3px 0; overflow-wrap: anywhere; }
+.follow { margin: 0 0 16px; }
+.follow .field { margin-top: 10px; }
+.follow textarea { font: inherit; font-size: 15px; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; width: 100%; box-sizing: border-box; }
+.follows { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; margin: 0 0 16px; }
+.follows h2 { margin-top: 0; }
+.followed { list-style: none; margin: 0 0 12px; padding: 0; }
+.followed li { padding: 6px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.followed .note-text { color: var(--text); white-space: pre-wrap; }
+.field.grow input { width: 100%; }
+
+/* ---------- narrow screens: each row is a block, and each cell says what it is ---------- */
+@media (max-width: 760px) {
+  .bar { padding: 8px 12px 2px; gap: 6px; }
+  /* The name gives way first, so the two buttons always fit, whatever font the system has. */
+  .brand { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 17px; }
+  .bar button { flex: none; padding: 5px 9px; }
+  .status { display: none; }
+  main, footer { padding: 16px 12px; }
+  h1 { font-size: 22px; }
+  input[type="search"] { width: 100%; }
+  select { max-width: 100%; }
+  dl, dl.totals { grid-template-columns: 1fr; gap: 0; }
+  dd { margin-bottom: 8px; }
+  dl.totals dd { text-align: left; }
+  .hero { padding-bottom: 16px; }
+  .stamp { display: none; }
+  .scroll { overflow: visible; }
+  thead { display: none; }
+  table, tbody, tr { display: block; }
+  tr { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  tr:last-child { border-bottom: 0; }
+  td { display: flex; justify-content: space-between; gap: 12px; padding: 2px 0; border: 0; text-align: right; white-space: normal; overflow-wrap: anywhere; }
+  td.num { white-space: normal; }
+  td:empty { display: none; }
+  td[data-label]::before { content: attr(data-label); flex: none; max-width: 45%; color: var(--muted); font-size: 13px; text-align: left; }
+  td.asset, td.c-trade { min-width: 0; }
+  td .sub { text-align: right; }
+  /* A trade row reads as a sentence: who, what, how much, when. */
+  .trades td { display: block; text-align: left; }
+  .trades td::before { display: none; }
+  .trades td .sub { text-align: left; }
+  .trades tr { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
+  .trades .c-who { grid-area: 1 / 1; }
+  .trades .c-date { grid-area: 1 / 2; color: var(--muted); font-size: 13px; }
+  .trades .c-trade { grid-area: 2 / 1 / 3 / 3; }
+  .trades .c-amt { grid-area: 3 / 1 / 4 / 3; white-space: normal; }
+  .trades .c-time { grid-area: 4 / 1; white-space: normal; }
+  .trades .c-time .sub { display: inline; margin-left: 6px; }
+  .trades .c-src { grid-area: 4 / 2; align-self: end; }
+  /* Watchlist stays a table with four columns: ticker, filers with buys, net estimated, lag. */
+  .watch table { display: table; }
+  .watch thead { display: table-header-group; }
+  .watch tbody { display: table-row-group; }
+  .watch tr { display: table-row; padding: 0; }
+  .watch th, .watch td { display: table-cell; padding: 8px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; text-align: left; }
+  .watch td::before { display: none; }
+  .watch th.num, .watch td.num { text-align: right; }
+  .watch th { white-space: normal; font-size: 12px; }
+  .watch .wide, .watch .bar { display: none; }
+  .watch .tag.est { display: none; } /* the column head already says "Net estimated" */
+  .results td.what { display: block; text-align: left; font-weight: 600; }
+  .results td.what::before { display: none; }
+  .results td.what .sub { text-align: left; font-weight: 400; }
+  .results td.result > div { text-align: right; }
+  td.act { justify-content: flex-end; }
+  form.entry { padding: 12px; }
+  .field, .field input, .field select, .field input[type="number"] { width: 100%; }
+  form.entry .field { flex: 1 1 40%; }
+}
+
+/* Charts: plain SVG. Every colour is a theme token, so light and dark both work. */
+.chart { margin: 0 0 20px; padding: 12px 14px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.chart h2 { margin-top: 0; }
+.chart svg { display: block; max-width: 100%; height: auto; overflow: visible; }
+.chart text { fill: var(--muted); font: 12px var(--sans); font-variant-numeric: tabular-nums; }
+.chart .axis { stroke: var(--muted); stroke-width: 1; }
+.chart .tick { stroke: var(--line); stroke-width: 1; }
+.chart .rule { stroke: var(--warn); stroke-width: 2; }
+.chart .bar { fill: var(--muted); }
+.chart .bar.over { fill: var(--warn); }
+.chart .mk { stroke: var(--panel); stroke-width: 1.5; fill-opacity: 0.8; }
+.chart .mk.dense { stroke-width: 0.5; fill-opacity: 0.45; } /* many marks: overlap shows as a darker area */
+.chart .mk.buy, .legend .key.buy { fill: var(--buy); background: var(--buy); }
+.chart .mk.sell, .legend .key.sell { fill: var(--sell); background: var(--sell); }
+.chart .mk.other, .legend .key.other { fill: var(--muted); background: var(--muted); }
+.chart figcaption { margin-top: 6px; color: var(--muted); font-size: 14px; max-width: 72ch; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0 0; font-size: 13px; color: var(--muted); max-width: none; }
+.legend .key { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+
+/* A figure that must not break over two lines: the change of a fund, a part of the net flow line. */
+.nowrap { white-space: nowrap; }
+
+/* A Watchlist column shown only where the table may leave its box: below 1,200 px it would make the table scroll. */
+@media (max-width: 1199px) { .watch .xwide { display: none; } }
+
+/* Titles and short labels capitalize each word (owner, 2026-12-01). Sentences and notes stay as written. A ticker is already in
+   capitals. The owner's own notes stay as typed. */
+h1, h2, h3, nav a, button, .button, .seg, th, td, td[data-label]::before, dt, dd, .tag, label, legend, summary,
+.state, .seats li, .rank li, .followed li { text-transform: capitalize; }
+/* Names keep their own case (iShares, eBay), and so do the owner's notes. */
+td p, dd p, .own, .asset, td.name, .fund-name { text-transform: none; }
