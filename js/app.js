@@ -1,4 +1,4 @@
-import { COST, FLAGS, HORIZONS, LATE_DAYS, RECENT_DAYS, WINDOW_DAYS, amountLevel, backtest, byReport, filerCommittees, followEntry, followSummary, mergeFollows, isLate, journalEntry, journalSummary, journalVsIndex, KEY_HELP, keyAction, lagBins, committeeChoices, filersOnCommittee, lastClose, patternFlags, PATTERNS, lagDays, LAG_BIN, LAG_CAP, timeline, overall, readQuery, SORT_KEYS, sortRows, writeQuery,
+import { COST, FLAGS, annualHoldings, HORIZONS, LATE_DAYS, RECENT_DAYS, WINDOW_DAYS, amountLevel, backtest, byReport, filerCommittees, followEntry, followSummary, mergeFollows, isLate, journalEntry, journalSummary, journalVsIndex, KEY_HELP, keyAction, lagBins, committeeChoices, filersOnCommittee, lastClose, patternFlags, PATTERNS, lagDays, LAG_BIN, LAG_CAP, timeline, overall, readQuery, SORT_KEYS, sortRows, writeQuery,
   fundHoldings, indexHoldings, shareFlow, quarterOf, sameQuarter, ownerCounts, personKey, rowFlags, rowStats, shareLabel, sourceSentence, summary, validRow, verdict, VIEWS, bestView, BEST_PERIODS, patternBacktest, watchlist, windowRows } from "./core.js";
 
 const DATA = "data"; // files written by the data job: status.json, trades-<year>.json, holdings.json
@@ -31,6 +31,7 @@ const state = {
   patternBack: null, // the back-test of the pattern flags, only for "Does it work?" (about 1 s)
   committees: null, // committees.json: committee seats by Bioguide id, from the official House and Senate lists
   indexFunds: null, // index-funds.json: index fund holdings (SEC N-PORT), loaded on the first visit to a Ticker screen or the Watchlist (1.3 MB)
+  annual: null, // annual.json: House and Senate holdings at the end of a year (Annual Reports), loaded on the first visit to a Ticker or US Person screen (1 MB)
   funds: null, // institutions.json: state fund holdings (SEC 13F), loaded on the first visit to a Ticker screen (1.6 MB)
   busy: false,
   limit: PAGE,
@@ -168,6 +169,17 @@ function indexFunds() {
   return state.indexFunds;
 }
 
+// Annual holdings: the same way, for the Ticker screen and the Person screen.
+let annualLoad = null;
+function annual() {
+  annualLoad ??= fetch(`${DATA}/annual.json`, { cache: "no-cache" })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => { state.annual = data && Array.isArray(data.holdings) ? data : false; })
+    .catch(() => { state.annual = false; })
+    .then(() => { if (["ticker", "person"].includes(route().name)) render(); });
+  return state.annual;
+}
+
 const quarterName = (period) => `Q${Number(period.slice(5, 7)) / 3} ${period.slice(0, 4)}`;
 const QUARTER_SHORT = { notYet: "not published yet", unknown: "not known yet", notStored: "not stored" };
 const QUARTER_STATES = { notYet: "13F data set not published yet", unknown: "not known yet: the quarter before is not stored", notStored: "13F quarter not stored" };
@@ -269,6 +281,50 @@ function fundPanel(symbol, rows) {
         h("td", null, h("a", { href: x.url, target: "_blank", rel: "noopener noreferrer" }, `SEC filing, ${x.filed}`)))),
       `No fund of the ${count} listed ${symbol} in the quarter ${f.period}.`),
     note, sameQuarterTable(rows, symbol)];
+}
+
+// A value range of an Annual Report. "Over $50,000,000" is stored as 50,000,001 with no upper end.
+const valueRange = (x) => (x.valueMax == null ? `over ${money(x.valueMin - 1)}` : `${money(x.valueMin)} to ${money(x.valueMax)}`);
+const ANNUAL_NOTE = "From House and Senate Annual Reports (official), House Schedule A and Senate Part 3: what a member, a spouse or a dependent child " +
+  "held at the end of the year. Not trades, and not what is held now. Stocks and funds with a ticker only (in a Senate report, the ticker link of the form). " +
+  "Each line is one account, and the value is a range as filed. Paper reports are not read. The Senate site allows few reads, so Senate reports arrive a few each day.";
+const CHAMBERS = { house: "House", senate: "Senate" };
+
+// The Ticker screen panel: the members who held this ticker at the end of the report year.
+function annualTickerPanel(symbol) {
+  const title = h("h2", null, "Members who held it");
+  if (annual() === null) return [title, h("p", { class: "muted" }, "Loading the annual holdings.")];
+  if (!state.annual) return [title, h("p", { class: "muted" }, "The annual holdings are not loaded.")];
+  const { year, rows } = annualHoldings(state.annual, { ticker: symbol });
+  const members = new Set(rows.map((x) => x.key)).size;
+  return [title,
+    h("p", null, `${plural(members, "member")} of Congress held ${symbol} at the end of ${year}, in ${plural(rows.length, "account")}.`),
+    rows.length ? table([["Member"], ["Chamber"], ["Owner"], ["Value at the end of " + year, "num"], ["Source"]],
+      rows.map((x) => h("tr", null,
+        h("td", null, h("a", { href: `#/person/${encodeURIComponent(x.key)}` }, x.person)),
+        h("td", null, CHAMBERS[x.chamber]),
+        h("td", null, x.owner),
+        h("td", { class: "num" }, valueRange(x)),
+        h("td", null, h("a", { href: x.url, target: "_blank", rel: "noopener noreferrer" }, `Annual Report, filed ${x.filed}`)))), "", "annual") : null,
+    h("p", { class: "muted" }, ANNUAL_NOTE)];
+}
+
+// The Person screen panel: what this member of Congress held at the end of the report year.
+function annualPersonPanel(key) {
+  if (annual() === null) return h("p", { class: "muted" }, "Loading the annual holdings.");
+  if (!state.annual) return h("p", { class: "muted" }, "The annual holdings are not loaded.");
+  const { year, rows } = annualHoldings(state.annual, { person: key });
+  const source = rows[0] && h("a", { href: rows[0].url, target: "_blank", rel: "noopener noreferrer" }, `Annual Report, filed ${rows[0].filed}`);
+  return [h("h2", null, `Holdings at the end of ${year}`),
+    rows.length ? h("p", null, `${plural(rows.length, "line")} with a ticker. Source: `, source, ".") : null,
+    table([["Ticker"], ["Asset"], ["Owner"], ["Value", "num"]],
+      rows.map((x) => h("tr", null,
+        h("td", null, h("a", { href: `#/ticker/${encodeURIComponent(x.ticker)}` }, x.ticker)),
+        h("td", null, x.assetName),
+        h("td", null, x.owner),
+        h("td", { class: "num" }, valueRange(x)))),
+      `No holding with a ticker in a ${year} Annual Report of this person that this app has read.`, "annual"),
+    h("p", { class: "muted" }, ANNUAL_NOTE)];
 }
 
 // The Index funds panel of the Ticker screen.
@@ -1038,6 +1094,7 @@ const screens = {
       ] : null,
       fundPanel(symbol, [...counted, ...other].filter((r) => r.assetClass === "equity")), // 13F counts shares only
       indexPanel(symbol),
+      annualTickerPanel(symbol),
     ];
   },
 
@@ -1046,18 +1103,21 @@ const screens = {
     const held = state.holdings.filter((r) => personKey(r) === key);
     const over = rows.filter(isLate).length;
     const first = rows[0];
+    // A member with no trade rows can still have annual holdings (a link from "Members who held it").
+    const name = (first ?? held[0])?.person ?? (state.annual && annualHoldings(state.annual, { person: key }).rows[0]?.person);
     const identity = !first ? null
       : !first.personId ? "No match in the list of current members. The name is as filed, and this page groups rows by that name."
       : first.personMatch === "state-name" ? "Matched by state and last name only: the district in the filing index is not the member's district. Check a filing before you rely on this page."
       : null;
     return [
-      h("h1", null, (first ?? held[0])?.person ?? key),
+      h("h1", null, name ?? key),
       first ? lede(`${party(first)}. ${plural(rows.length, "row")}, ${over} disclosed more than ${LATE_DAYS} days after the reported trade date.`) : null,
       identity && h("p", { class: "note" }, `Identity: ${identity}`),
       (first ?? held[0]) && followBox("person", key, (first ?? held[0]).person),
       first && committeeList(first),
       rows.length ? [tradeTimeline(rows, (r) => r.ticker ?? r.assetName), lagStrip(rows)] : null,
       rows.length || !held.length ? tradeTable(rows, "No rows for this person.") : null,
+      held.length && !rows.length ? null : annualPersonPanel(key), // not for a UK member
       held.length ? [h("h2", null, "UK registered shareholdings"), holdingTable(held)] : null,
     ];
   },
@@ -1092,6 +1152,13 @@ const screens = {
         h("dt", null, "Last error"), h("dd", null, src(name).lastError ? `${src(name).lastError}, at ${when(src(name).lastErrorAt)}` : "none"),
         src(name).cooldownUntil && [h("dt", null, "Not called again before"), h("dd", null, when(src(name).cooldownUntil))],
         extra),
+    ];
+    const annualCounts = (name, paper = "") => [
+      h("dt", null, "Report year"), h("dd", null, src(name).year ?? "not known yet"),
+      h("dt", null, "Reports read"), h("dd", null, src(name).storedReports ?? "not known yet"),
+      h("dt", null, "Reports not read yet"), h("dd", null, src(name).unreadReports ?? "not known yet"),
+      h("dt", null, "Paper reports skipped"), h("dd", null, `${src(name).paperReportsSkipped ?? "not known yet"}${paper}`),
+      h("dt", null, "Holding rows"), h("dd", null, src(name).storedRows ?? "not known yet"),
     ];
     const reports = (name) => [
       h("dt", null, "Rows stored"), h("dd", null, src(name).storedRows ?? 0),
@@ -1139,13 +1206,10 @@ const screens = {
           h("dt", null, "Newest report"), h("dd", null, src("indexFunds").newest ?? "none"),
           h("dt", null, "Securities with a ticker"), h("dd", null, src("indexFunds").storedTickers ?? "not known yet"),
           h("dt", null, "Securities not matched yet"), h("dd", null, src("indexFunds").unmappedCusips ?? "not known yet")]),
-      block("Annual holdings (House)", "annual", "disclosures-clerk.house.gov Annual Reports, official. What House members held at the end of the year, with a ticker, as a value range. Not trades. Not shown on a screen yet",
-        [h("dt", null, "Report year"), h("dd", null, src("annual").year ?? "not known yet"),
-          h("dt", null, "Reports read"), h("dd", null, src("annual").storedReports ?? "not known yet"),
-          h("dt", null, "Reports not read yet"), h("dd", null, src("annual").unreadReports ?? "not known yet"),
-          h("dt", null, "Paper reports skipped"), h("dd", null, src("annual").paperReportsSkipped ?? "not known yet"),
-          h("dt", null, "Holding rows"), h("dd", null, src("annual").storedRows ?? "not known yet"),
-          h("dt", null, "Rows with a value not read"), h("dd", null, src("annual").unreadRows ?? "not known yet")]),
+      block("Annual holdings (House)", "annual", "disclosures-clerk.house.gov Annual Reports, official. What House members held at the end of the year, with a ticker, as a value range. Not trades. Shown on the Ticker and Person screens",
+        [...annualCounts("annual"), h("dt", null, "Rows with a value not read"), h("dd", null, src("annual").unreadRows ?? "not known yet")]),
+      block("Annual holdings (Senate)", "annualSenate", "efdsearch.senate.gov Annual Reports, official, the newest version of each. What senators held at the end of the year, with a ticker link, as a value range. Not trades. The job reads them in the Senate batch of 5 reports each run, after the trade reports. Shown on the Ticker and Person screens",
+        annualCounts("annualSenate", " (any year: the list gives no year for a scan)")),
       h("h2", null, "US senior executive branch (OGE Form 278-T)"),
       h("p", null, "No adapter. This app shows no executive branch rows."),
       h("h2", null, "Storage"),

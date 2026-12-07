@@ -752,6 +752,26 @@ export function indexHoldings(data, ticker) {
   return { funds, rows };
 }
 
+const ANNUAL_HOSTS = new Map([["house", new Set(["disclosures-clerk.house.gov"])], ["senate", new Set(["efdsearch.senate.gov"])]]);
+
+/**
+ * The holdings of annual.json (House and Senate Annual Reports, end of `year`) of one `ticker` or of one `person` (a `personKey`),
+ * largest value range first. Each line is one account of one report: ranges do not add up. A report whose link is not https on
+ * the official host of its chamber is dropped.
+ */
+export function annualHoldings(data, { ticker, person }) {
+  const rows = [];
+  for (const [doc, assetName, symbol, assetClass, owner, valueMin, valueMax] of data?.holdings ?? []) {
+    const r = data.reports?.[doc];
+    if (!r || !officialLink(r.url, ANNUAL_HOSTS.get(r.chamber) ?? new Set())) continue;
+    const key = personKey(r);
+    if ((ticker && symbol !== ticker) || (person && key !== person)) continue;
+    rows.push({ person: r.person, key, chamber: r.chamber, assetName, ticker: symbol, assetClass, owner, valueMin, valueMax, filed: r.filed, url: r.url });
+  }
+  rows.sort((x, y) => y.valueMin - x.valueMin || x.person.localeCompare(y.person) || x.ticker.localeCompare(y.ticker));
+  return { year: data?.year ?? null, rows };
+}
+
 /**
  * Inflow and outflow of one ticker over the funds of `fundHoldings` or `indexHoldings`: the shares added by funds that hold more
  * (a new holding counts) and the shares taken off by funds that hold less (a holding that ended counts), and the net. Each
