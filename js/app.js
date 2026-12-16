@@ -266,7 +266,8 @@ function fundPanel(symbol, rows) {
     `Holdings at the end of the quarter, from SEC Form 13F filings of ${count} state-owned funds and public pensions (official). ` +
     "Not trades. Shares only, no options. The value is as filed, an estimate. Tickers from OpenFIGI (not official)." +
     (f.known ? "" : " Only one quarter is stored, so the change is not known yet.") +
-    (f.late ? ` ${plural(f.late, "fund")} ${f.late === 1 ? "has" : "have"} no filing for this quarter yet.` : ""));
+    (f.late ? ` ${plural(f.late, "fund")} ${f.late === 1 ? "has" : "have"} no filing for this quarter yet.` : "") +
+    (f.withheld ? ` ${plural(f.withheld, "fund")} kept ${f.withheld === 1 ? "its" : "their"} holdings private for this quarter (confidential treatment at the SEC), so ${f.withheld === 1 ? "it is" : "they are"} left out.` : ""));
   if (!f.period) return [title, h("p", { class: "muted" }, "No quarter is stored yet."), note, sameQuarterTable(rows, symbol)];
   const held = f.funds.filter((x) => x.change !== "gone");
   return [title,

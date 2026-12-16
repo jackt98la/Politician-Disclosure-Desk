@@ -664,16 +664,19 @@ const secLink = (link) => officialLink(link, SEC_HOSTS);
  * or "unknown" (the quarter before is not stored for this fund, or its link is not official). `known` is false while no fund has the quarter before.
  * A filing whose link is not https on www.sec.gov is dropped. `late` counts funds with no filing for the quarter.
  * `of` counts the funds with an official filing for both quarters. `period` picks another stored quarter than the newest.
+ * A filing whose holdings are withheld (see `withheld`) counts as no filing for its quarter, never as holdings that ended:
+ * `withheld` counts the funds that withheld the quarter.
  */
 export function fundHoldings(data, ticker, period = newestQuarter(data)) {
   const filers = Object.entries(data?.filers ?? {});
-  if (!period) return { period, before: null, known: false, funds: [], late: 0, of: 0 };
+  if (!period) return { period, before: null, known: false, funds: [], late: 0, of: 0, withheld: 0 };
   const before = quarterBefore(period);
   const index = holdingsIndex(data).get(ticker);
   const held = (cik, q) => index?.get(`${cik} ${q.period}`) ?? null;
   const funds = [];
   let late = 0;
   let of = 0;
+  let hidden = 0;
   for (const [cik, f] of filers) {
     const now = f.quarters?.[period];
     if (!now) {
@@ -681,8 +684,12 @@ export function fundHoldings(data, ticker, period = newestQuarter(data)) {
       continue;
     }
     if (!secLink(now.url)) continue;
+    if (withheld(now)) {
+      hidden++;
+      continue;
+    }
     const a = held(cik, now);
-    const hasBefore = Boolean(f.quarters[before]) && secLink(f.quarters[before].url);
+    const hasBefore = Boolean(f.quarters[before]) && secLink(f.quarters[before].url) && !withheld(f.quarters[before]);
     if (hasBefore) of++;
     const b = hasBefore ? held(cik, f.quarters[before]) : null;
     if (!a && !b) continue;
@@ -692,8 +699,15 @@ export function fundHoldings(data, ticker, period = newestQuarter(data)) {
       valueBefore: b?.value ?? null, change, filed: now.filed, url: now.url });
   }
   funds.sort((x, y) => y.value - x.value || x.name.localeCompare(y.name));
-  return { period, before, known: filers.some(([, f]) => f.quarters?.[before]), funds, late, of };
+  return { period, before, known: filers.some(([, f]) => f.quarters?.[before] && !withheld(f.quarters[before])), funds, late, of, withheld: hidden };
 }
+
+/**
+ * True when a 13F filing withheld its holdings: its information table holds only placeholder rows (CUSIP 000000000, no
+ * shares, no value). Norges Bank filed its 2026-09-30 quarter so, under a request for confidential treatment. An empty table
+ * is a filing with no holdings, not a withheld one.
+ */
+export const withheld = (q) => Boolean(q?.rows?.length) && q.rows.every(([cusip, shares, value]) => cusip === "000000000" && !shares && !value);
 
 // Shares (no puts or calls) of each ticker, summed for each fund and quarter: ticker -> "cik period" -> {shares, value}.
 // Built one time for each data object, because the Watchlist asks for many tickers on each draw.
