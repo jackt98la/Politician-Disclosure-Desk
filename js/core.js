@@ -247,6 +247,11 @@ export function excessReturn(prices, ticker, date, days) {
 /** A number for the calendar week (Monday to Sunday) of an ISO date. Cases that start in the same week share their market days. */
 export const weekOf = (iso) => Math.floor((toDay(iso) / DAY_MS + 3) / 7);
 
+// How many standard errors make a 95% range, for `free` degrees of freedom (Student's t). 1.96 fits only large counts:
+// with 2 start weeks it is 12.7. From 10 on, the usual series is right to 3 decimals.
+const T95 = [12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262];
+const t95 = (free) => T95[free - 1] ?? 1.95996 + 2.3722 / free + 2.8225 / free ** 2 + 2.5558 / free ** 3;
+
 /**
  * Count, mean, median, share above zero, and a rough 95% range of the mean.
  * With `groups` (one key for each value, for example the start week), the range counts the values of one group as one block:
@@ -258,12 +263,12 @@ export function describe(values, groups = null) {
   if (!n) return { n: 0, mean: null, median: null, positive: null, low: null, high: null };
   const sorted = values.slice().sort((a, b) => a - b);
   const mean = sorted.reduce((sum, v) => sum + v, 0) / n;
-  let spread = n > 1 ? 1.96 * Math.sqrt(sorted.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (n - 1) / n) : null;
+  let spread = n > 1 ? t95(n - 1) * Math.sqrt(sorted.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (n - 1) / n) : null;
   if (groups) {
     const sums = new Map();
     values.forEach((v, i) => sums.set(groups[i], (sums.get(groups[i]) ?? 0) + v - mean));
     const g = sums.size;
-    spread = g > 1 ? 1.96 * Math.sqrt((g / (g - 1)) * [...sums.values()].reduce((sum, d) => sum + d * d, 0)) / n : null;
+    spread = g > 1 ? t95(g - 1) * Math.sqrt((g / (g - 1)) * [...sums.values()].reduce((sum, d) => sum + d * d, 0)) / n : null;
   }
   return {
     n, mean,
@@ -371,6 +376,8 @@ export function patternBacktest(rows, prices) {
 
 // ---------- trade journal: the owner's own trades, typed by hand ----------
 
+const DUST = 1e-9; // shares: what decimal arithmetic leaves of 0.1 + 0.2 - 0.3. Not a position
+
 /**
  * The result of the trades in the journal, by the average cost method. Fees lower the result.
  * `lastClose(ticker)` gives the newest stored close as { close, date }, or null. Then the open position has no value here.
@@ -385,11 +392,12 @@ export function journalSummary(entries, lastClose = () => null) {
       p.cost += e.shares * e.price + e.fees;
     } else {
       const sold = Math.min(e.shares, p.shares);
-      if (sold < e.shares) p.problem = true; // more shares sold than the journal holds
+      if (e.shares - sold > DUST) p.problem = true; // more shares sold than the journal holds
       const average = p.shares ? p.cost / p.shares : 0;
       p.realised += sold * (e.price - average) - e.fees;
       p.cost -= sold * average;
       p.shares -= sold;
+      if (p.shares < DUST) p.shares = p.cost = 0;
     }
   }
   const positions = [...byTicker.values()].map((p) => {
@@ -821,12 +829,14 @@ export function quarterOf(date) {
  * The state funds in the 13F quarter of a trade date, for one ticker: how many held more shares at the end of that quarter
  * than at the end of the quarter before (a new holding counts), and how many held less (a holding that ended counts), out of
  * `of` funds with an official filing for both quarters. `state` is "counts", "notYet" (no stored data set has the quarter yet),
- * "unknown" (the quarter before is not stored) or "notStored" (the quarter is older than the stored quarters).
+ * "unknown" (the quarter before is not stored), "notStored" (the quarter is older than the stored quarters) or "noMatch" (no 13F
+ * row of any stored quarter is matched to this ticker: no fund held it, or its security has no ticker yet, so 0 would mislead).
  */
 export function sameQuarter(data, ticker, date) {
   const period = quarterOf(date);
   const stored = storedQuarters(data);
   if (!stored.includes(period)) return { period, state: !stored.length || period > stored.at(-1) ? "notYet" : "notStored" };
+  if (!holdingsIndex(data).has(ticker)) return { period, state: "noMatch" };
   const f = fundHoldings(data, ticker, period);
   if (!f.of) return { period, state: "unknown" };
   const count = (changes) => f.funds.filter((x) => changes.includes(x.change)).length;

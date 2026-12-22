@@ -181,8 +181,9 @@ function annual() {
 }
 
 const quarterName = (period) => `Q${Number(period.slice(5, 7)) / 3} ${period.slice(0, 4)}`;
-const QUARTER_SHORT = { notYet: "not published yet", unknown: "not known yet", notStored: "not stored" };
-const QUARTER_STATES = { notYet: "13F data set not published yet", unknown: "not known yet: the quarter before is not stored", notStored: "13F quarter not stored" };
+const QUARTER_SHORT = { notYet: "not published yet", unknown: "not known yet", notStored: "not stored", noMatch: "no match" };
+const QUARTER_STATES = { notYet: "13F data set not published yet", unknown: "not known yet: the quarter before is not stored", notStored: "13F quarter not stored",
+  noMatch: "no 13F row is matched to this ticker: no fund held it, or its security has no ticker yet" };
 
 // The quarters of the trades in `rows`, newest first, each with the state funds that held more or less in it.
 const hasDay = (r) => /^\d{4}-\d\d-\d\d$/.test(r.tradeDate ?? "");
@@ -1178,7 +1179,7 @@ const screens = {
         h("dt", null, "This browser last checked"), h("dd", null, when(state.local.checkedAt)),
         h("dt", null, "US rows in the header count"), h("dd", null, `${state.rows.length} (House and Senate. UK holdings are not in this count)`),
         h("dt", null, "Rows dropped"), h("dd", null, `${state.dropped} (no id, person, date or official https link)`),
-        h("dt", null, "Data hash"), h("dd", null, st?.dataHash ?? "none")),
+        h("dt", null, "Data hash"), h("dd", { class: "own" }, st?.dataHash ?? "none")),
       h("h2", null, "Data quality"),
       h("p", { class: "muted" }, "Counts of rows that need care. A flag never removes or changes a row. Each count opens All trades with that filter."),
       h("dl", null, Object.entries(FLAGS).map(([flag, text]) => [
@@ -1288,6 +1289,11 @@ function render() {
       label,
       id === "inbox" && fresh > 0 ? h("span", { class: "count" }, fresh) : null,
       id === "sources" && unhealthy() ? h("span", { class: "dot", role: "img", "aria-label": "A source needs attention", title: "A source needs attention" }) : null)));
+
+  // On a phone the menu is wider than the screen: bring the open tab into view. scrollLeft moves the menu only, never the page.
+  const nav = document.getElementById("nav");
+  const tab = nav.querySelector(".on");
+  if (tab) nav.scrollLeft = tab.offsetLeft - nav.offsetLeft - (nav.clientWidth - tab.offsetWidth) / 2;
 
   document.getElementById("status").textContent = state.busy ? "Checking for updates"
     : `${state.rows.length.toLocaleString("en-US")} rows · data from ${when(st?.generatedAt)}`;
