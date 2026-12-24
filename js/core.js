@@ -717,6 +717,12 @@ export function fundHoldings(data, ticker, period = newestQuarter(data)) {
  */
 export const withheld = (q) => Boolean(q?.rows?.length) && q.rows.every(([cusip, shares, value]) => cusip === "000000000" && !shares && !value);
 
+// The shares of a row, counted in shares of today: `oldShares` old shares became one share in a reverse split.
+const sharesToday = (data, cusip, shares) => Math.round(shares / (data.securities?.[cusip]?.oldShares ?? 1));
+
+/** How many old shares of `ticker` became one share in a reverse split between the stored reports, or null. */
+export const reverseSplit = (data, ticker) => Object.values(data?.securities ?? {}).find((s) => s.ticker === ticker && s.oldShares)?.oldShares ?? null;
+
 // Shares (no puts or calls) of each ticker, summed for each fund and quarter: ticker -> "cik period" -> {shares, value}.
 // Built one time for each data object, because the Watchlist asks for many tickers on each draw.
 const indexes = new WeakMap();
@@ -733,7 +739,7 @@ function holdingsIndex(data) {
           const sums = index.get(ticker);
           const key = `${cik} ${period}`;
           const sum = sums.get(key) ?? { shares: 0, value: 0 };
-          sums.set(key, { shares: sum.shares + shares, value: sum.value + value });
+          sums.set(key, { shares: sum.shares + sharesToday(data, cusip, shares), value: sum.value + value });
         }
       }
     }
@@ -752,7 +758,7 @@ export function indexHoldings(data, ticker) {
   const cusips = new Set(Object.entries(data?.securities ?? {}).filter(([, s]) => s.ticker === ticker).map(([c]) => c));
   const held = (report) => {
     const rows = (report?.rows ?? []).filter(([cusip]) => cusips.has(cusip));
-    return rows.length ? { shares: rows.reduce((s, r) => s + r[1], 0), value: rows.reduce((s, r) => s + r[2], 0) } : null;
+    return rows.length ? { shares: rows.reduce((s, r) => s + sharesToday(data, r[0], r[1]), 0), value: rows.reduce((s, r) => s + r[2], 0) } : null;
   };
   const rows = [];
   let funds = 0;

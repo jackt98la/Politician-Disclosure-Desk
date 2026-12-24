@@ -1,5 +1,5 @@
 import { COST, FLAGS, annualHoldings, HORIZONS, LATE_DAYS, RECENT_DAYS, WINDOW_DAYS, amountLevel, backtest, byReport, filerCommittees, followEntry, followSummary, mergeFollows, isLate, journalEntry, journalSummary, journalVsIndex, KEY_HELP, keyAction, lagBins, committeeChoices, filersOnCommittee, lastClose, patternFlags, PATTERNS, lagDays, LAG_BIN, LAG_CAP, timeline, overall, readQuery, SORT_KEYS, sortRows, writeQuery,
-  fundHoldings, indexHoldings, shareFlow, quarterOf, sameQuarter, ownerCounts, personKey, rowFlags, rowStats, shareLabel, sourceSentence, summary, validRow, verdict, VIEWS, bestView, BEST_PERIODS, patternBacktest, watchlist, windowRows } from "./core.js";
+  fundHoldings, indexHoldings, reverseSplit, shareFlow, quarterOf, sameQuarter, ownerCounts, personKey, rowFlags, rowStats, shareLabel, sourceSentence, summary, validRow, verdict, VIEWS, bestView, BEST_PERIODS, patternBacktest, watchlist, windowRows } from "./core.js";
 
 const DATA = "data"; // files written by the data job: status.json, trades-<year>.json, holdings.json
 const STALE_HOURS = 8 * 24; // the job runs each day while the Senate backlog is open, then each Friday. GitHub can delay a run by hours
@@ -268,7 +268,7 @@ function fundPanel(symbol, rows) {
     "Not trades. Shares only, no options. The value is as filed, an estimate. Tickers from OpenFIGI (not official)." +
     (f.known ? "" : " Only one quarter is stored, so the change is not known yet.") +
     (f.late ? ` ${plural(f.late, "fund")} ${f.late === 1 ? "has" : "have"} no filing for this quarter yet.` : "") +
-    (f.withheld ? ` ${plural(f.withheld, "fund")} kept ${f.withheld === 1 ? "its" : "their"} holdings private for this quarter (confidential treatment at the SEC), so ${f.withheld === 1 ? "it is" : "they are"} left out.` : ""));
+    (f.withheld ? ` ${plural(f.withheld, "fund")} kept ${f.withheld === 1 ? "its" : "their"} holdings private for this quarter (confidential treatment at the SEC), so ${f.withheld === 1 ? "it is" : "they are"} left out.` : "") + splitNote(state.funds, symbol));
   if (!f.period) return [title, h("p", { class: "muted" }, "No quarter is stored yet."), note, sameQuarterTable(rows, symbol)];
   const held = f.funds.filter((x) => x.change !== "gone");
   return [title,
@@ -329,6 +329,12 @@ function annualPersonPanel(key) {
     h("p", { class: "muted" }, ANNUAL_NOTE)];
 }
 
+/** Says that shares from before a reverse split are divided, so the figure differs from the one in the SEC filing. */
+function splitNote(data, symbol) {
+  const n = reverseSplit(data, symbol);
+  return n ? ` ${symbol} had a 1-for-${n} reverse split: shares that a filing lists under the old code are divided by ${n} here.` : "";
+}
+
 // The Index funds panel of the Ticker screen.
 function indexPanel(symbol) {
   const title = h("h2", null, "Index funds");
@@ -354,7 +360,7 @@ function indexPanel(symbol) {
     h("p", { class: "muted" },
       `Holdings at the end of a month of each fund's fiscal quarter (the date on the link), from SEC Form N-PORT filings of ${f.funds} large US stock index funds, ` +
       "one fund for each index (official). Not trades. An index fund holds what its index holds: its share count follows the money that comes in " +
-      "and goes out and the changes of the index, not a choice by a manager. Common stock only. The value is as filed, an estimate. Tickers from OpenFIGI (not official).")];
+      "and goes out and the changes of the index, not a choice by a manager. Common stock only. The value is as filed, an estimate. Tickers from OpenFIGI (not official)." + splitNote(state.indexFunds, symbol))];
 }
 
 // The committees of one person, on the Person screen.
