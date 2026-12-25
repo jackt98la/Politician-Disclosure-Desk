@@ -1,5 +1,6 @@
 import { COST, FLAGS, annualHoldings, HORIZONS, LATE_DAYS, RECENT_DAYS, WINDOW_DAYS, amountLevel, backtest, byReport, filerCommittees, followEntry, followSummary, mergeFollows, isLate, journalEntry, journalSummary, journalVsIndex, KEY_HELP, keyAction, lagBins, committeeChoices, filersOnCommittee, lastClose, patternFlags, PATTERNS, lagDays, LAG_BIN, LAG_CAP, timeline, overall, readQuery, SORT_KEYS, sortRows, writeQuery,
-  fundHoldings, indexHoldings, reverseSplit, shareFlow, quarterOf, sameQuarter, ownerCounts, personKey, rowFlags, rowStats, shareLabel, sourceSentence, summary, validRow, verdict, VIEWS, bestView, BEST_PERIODS, patternBacktest, watchlist, windowRows } from "./core.js";
+  fundHoldings, indexHoldings, reverseSplit, shareFlow, quarterOf, sameQuarter, ownerCounts, personKey, rowFlags, rowStats, shareLabel, sourceSentence, summary, validRow, verdict, VIEWS, bestView, BEST_PERIODS, patternBacktest, watchlist, windowRows,
+  daysBefore, historyRows, KINDS, mostHeadline, mostTraded, PERIODS, TOP_ROWS, totalRange, windowOf } from "./core.js";
 
 const DATA = "data"; // files written by the data job: status.json, trades-<year>.json, holdings.json
 const STALE_HOURS = 8 * 24; // the job runs each day while the Senate backlog is open, then each Friday. GitHub can delay a run by hours
@@ -28,11 +29,12 @@ const state = {
   watch: null,
   prices: null, // prices.json: daily closes for the back-test and the journal
   back: null,
-  patternBack: null, // the back-test of the pattern flags, only for "Does it work?" (about 1 s)
+  patternBack: null, // the back-test of the pattern flags, only for "Does copying them work?" (about 1 s)
   committees: null, // committees.json: committee seats by Bioguide id, from the official House and Senate lists
   indexFunds: null, // index-funds.json: index fund holdings (SEC N-PORT), loaded on the first visit to a Ticker screen or the Watchlist (1.3 MB)
   annual: null, // annual.json: House and Senate holdings at the end of a year (Annual Reports), loaded on the first visit to a Ticker or US Person screen (1 MB)
   funds: null, // institutions.json: state fund holdings (SEC 13F), loaded on the first visit to a Ticker screen (1.6 MB)
+  history: null, // rows of history.json: trades reported before the first trades file, loaded on the first long period of the first screen
   busy: false,
   limit: PAGE,
 };
@@ -178,6 +180,18 @@ function annual() {
     .catch(() => { state.annual = false; })
     .then(() => { if (["ticker", "person"].includes(route().name)) render(); });
   return state.annual;
+}
+
+// Older trade reports: the same way, for the long periods of the first screen. They never enter state.rows, so the Watchlist, All
+// trades, the pattern flags and the back-test do not see them.
+let historyLoad = null;
+function older() {
+  historyLoad ??= fetch(`${DATA}/history.json`, { cache: "no-cache" })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => { state.history = data && Array.isArray(data.rows) ? historyRows(data) : false; })
+    .catch(() => { state.history = false; })
+    .then(() => { if (route().name === "most") render(); });
+  return state.history;
 }
 
 const quarterName = (period) => `Q${Number(period.slice(5, 7)) / 3} ${period.slice(0, 4)}`;
@@ -594,10 +608,14 @@ const VERDICTS = {
   unclear: "No clear difference from the market: each range includes zero.",
 };
 
+// The same verdicts as short answers, for "Does copying them work?".
+const ANSWERS = { "too-few": "Too early to say", ahead: "Yes so far, in this data", behind: "Not so far, in this data", mixed: "It depends on the period", unclear: "No clear sign that it does" };
+const PLAIN = { "too-few": "Too few cases to say", ahead: "Better than the market", behind: "Worse than the market", unclear: "Too close to call" };
+
 // One paragraph: what the entries of one view did after the disclosure. It is on Today and on the Watchlist.
 function recordNote(view = "net") {
   const back = backData();
-  if (!back) return h("p", { class: "muted" }, "No price data is loaded, so the record of this list is not known. ", h("a", { href: "#/results" }, "Does it work?"));
+  if (!back) return h("p", { class: "muted" }, "No price data is loaded, so the record of this list is not known. ", h("a", { href: "#/results" }, "Does copying them work?"));
   const cells = back.find((g) => g.id === view).horizons;
   const word = overall(cells);
   const parts = cells.map((c, i) => c.n ? [h("strong", { class: c.mean < 0 ? "neg" : "pos" }, pct(c.mean)), ` after ${HORIZONS[i][0]}`] : null).filter(Boolean);
@@ -612,7 +630,7 @@ const BEST_TITLE = `The best record in the back-test so far. ${BEST_CHANCE}`;
 // One line under the views: which view has the best record, and why, or that no view has one.
 function bestNote(back, best) {
   if (!back) return null;
-  if (!best) return h("p", { class: "muted" }, `No view has done better than the S&P 500 in ${BEST_PERIODS} periods or more (and worse in none) in the back-test yet, so no view is marked. "Net buys" opens first in any case. `, h("a", { href: "#/results" }, "Does it work?"));
+  if (!best) return h("p", { class: "muted" }, `No view has done better than the S&P 500 in ${BEST_PERIODS} periods or more (and worse in none) in the back-test yet, so no view is marked. "Net buys" opens first in any case. `, h("a", { href: "#/results" }, "Does copying them work?"));
   const group = back.find((g) => g.id === best);
   const periods = HORIZONS.filter((_, i) => verdict(group.horizons[i]) === "ahead").map(([label]) => label);
   return h("p", { class: "muted" }, `"${VIEWS.find(([id]) => id === best)[1]}" has the best record: after costs it did better than the S&P 500 after ${periods.join(" and ")}, and worse in no period. ${BEST_CHANCE} `,
@@ -749,7 +767,156 @@ function sinceStart(entries, sign) {
     r.leftOut.length > 0 && h("p", { class: "warn" }, `Left out of this line, on both sides: ${r.leftOut.join(", ")} (a trade day with no ${p.index} price, or an open position with no stored close).`));
 }
 
+const MOST_DEFAULTS = { kind: "stock", period: "recent", by: "money" };
+const mostView = { ...MOST_DEFAULTS };
+const OWNERS = { spouse: "'s spouse", child: "'s child" };
+const VERBS = { buy: "bought", sell: "sold" };
+const say = (text) => h("h1", { class: "say" }, text); // the answer of a question screen: a sentence, so it keeps its case
+
+// One row of buttons that choose a value of the first screen.
+const choices = (label, key, options) => h("div", { class: "choose", role: "group", "aria-label": label },
+  h("span", null, label),
+  h("div", null, options.map(([id, text]) => h("button", { type: "button", "aria-pressed": String(mostView[key] === id), class: mostView[key] === id ? "on" : null,
+    onclick: () => { mostView[key] = id; render(); } }, text))));
+
+// The first year of the trades files: older reports are in history.json.
+const firstYear = () => state.status.tradeFiles.map((name) => name.match(/\d{4}/)[0]).sort()[0];
+
+// Says how much of the older Senate reports is still missing. The job reads a few each day, so this can last for weeks. It reads
+// the newest first, so nothing is missing when its oldest report was filed before `from`.
+function olderNote(from) {
+  const s = state.status?.sources?.historySenate ?? {};
+  const [read, left] = [s.storedReports ?? 0, s.unreadReports];
+  if (left === 0 || s.oldest <= from) return null;
+  return h("p", { class: "note" }, h("strong", null, "Older Senate trades are still missing. "),
+    left == null ? "The desk has not read the older Senate reports yet." : `The desk has read ${read} of ${plural(read + left, "older Senate report")}, newest first, and reads up to 5 more each day.`,
+    state.status?.sources?.history?.unreadReports === 0 && " The House reports are in.");
+}
+
+// One name of a list. It opens to show its largest trades, each with the official report.
+function mostEntry(g, by, top) {
+  const [low, high] = by === "members" ? [g.members, g.members] : [g.low, g.high];
+  const width = (n) => `width:${Math.max(0.5, (n / top) * 100)}%`;
+  return h("details", { class: "most" },
+    h("summary", null,
+      h("span", { class: "head" }, h("strong", null, g.name), h("span", null, plural(g.members, "member"))),
+      h("span", { class: "range", "aria-hidden": "true" }, h("i", { style: width(high) }), h("i", { class: "low", style: width(low) })),
+      h("span", null, totalRange(g))),
+    g.rows.slice(0, TOP_ROWS).map((r) => h("p", null, h("strong", null, `${r.person}${OWNERS[r.owner] ?? ""}`),
+      ` ${VERBS[r.side]} ${bracket(r)} on ${r.tradeDate ? day(r.tradeDate) : "a day that the report does not give"}${r.owner === "joint" ? ", joint account" : ""}. Reported ${day(r.disclosedDate)}. `,
+      h("a", { href: r.filingUrl, target: "_blank", rel: "noopener noreferrer" }, "Official report"))),
+    g.rows.length > TOP_ROWS && h("p", null, `The ${TOP_ROWS} largest of ${plural(g.rows.length, "trade")}.`),
+    g.ticker && state.rows.some((r) => r.ticker === g.ticker) && h("p", null, h("a", { href: `#/ticker/${encodeURIComponent(g.ticker)}` }, `More about ${g.ticker}`)));
+}
+
 const screens = {
+  most() {
+    keepInAddress("most", mostView, MOST_DEFAULTS);
+    const end = windowOf(state.rows)?.end;
+    if (!end) return state.busy ? [say("Reading the reports")] : [say("No data is loaded yet"), h("p", { class: "note" }, h("a", { href: "#/sources" }, "Data health"), " says why.")];
+    const kind = KINDS.find(([id]) => id === mostView.kind)?.[0] ?? "stock";
+    const [period, , days] = PERIODS.find(([id]) => id === mostView.period) ?? PERIODS[0];
+    const by = mostView.by === "members" ? "members" : "money";
+    Object.assign(mostView, { kind, period, by }); // an address can hold a value that is not a choice
+    const start = daysBefore(end, days);
+    const stored = `${firstYear()}-01-01`; // the first day of the trades files
+    const past = start < stored ? older() : [];
+    const from = past ? start : stored;
+    const found = past === null ? null : mostTraded([...state.rows, ...(past || [])], kind, start, by);
+    const top = found && Math.max(...[...found.buys, ...found.sells].map((g) => (by === "members" ? g.members : g.high)));
+    const list = (side, title, groups) => h("section", { class: side }, h("h2", null, title),
+      groups.length ? groups.map((g) => mostEntry(g, by, top)) : h("p", { class: "none" }, "Nothing was reported in this period."));
+    return [
+      say(found ? mostHeadline(found, kind, by) : "Reading the older reports"),
+      h("p", { class: "lede" }, `Reports filed ${day(from)} to ${day(end)}.`, found?.trades ? " Press a name to see its trades." : ""),
+      past === false && h("p", { class: "note warn" }, `The older reports did not load, so this list starts on ${day(stored)}. Reload the page to try again.`),
+      past?.length > 0 && olderNote(from),
+      choices("Show", "kind", KINDS),
+      choices("Period", "period", PERIODS),
+      choices("Order by", "by", [["money", "Money"], ["members", "Number of members"]]),
+      found?.trades > 0 && h("div", { class: "lists" }, list("buys", "Most bought", found.buys), list("sells", "Most sold", found.sells)),
+      found?.trades > 0 && h("p", { class: "muted" },
+        by === "money" ? "Reports give a range, not an exact sum. The full colour is the lowest total, the pale colour the highest. The order uses the middle, so the real order can differ. " : "",
+        { stock: "Trades with no share code, such as bank notes, are left out.", option: "A call gains when the share price rises. A put gains when it falls.", crypto: "A Bitcoin fund, such as IBIT, counts as a stock." }[kind],
+        " These lists show what was reported. They are not advice."),
+    ];
+  },
+
+  week() {
+    const win = windowOf(state.rows);
+    if (!win) return [say("No data is loaded yet")];
+    const rows = state.rows.filter((r) => r.disclosedDate >= win.recentStart);
+    const sum = summary(rows);
+    const reports = byReport(rows).sort((a, b) => b.rows - a.rows);
+    const by = new Map();
+    for (const r of rows) by.set(r.person, (by.get(r.person) ?? 0) + 1);
+    const [person, most] = [...by].sort((a, b) => b[1] - a[1])[0];
+    return [
+      say(`${plural(sum.people, "member")} reported ${plural(sum.rows, "trade")}`),
+      h("p", { class: "lede" }, `Reports filed ${day(win.recentStart)} to ${day(win.end)}. `,
+        by.size > 1 && most > rows.length / 2 ? `Most of the trades came from one person: ${person} reported ${most}. ` : "", "Press a name to see the trades."),
+      reports.map((g) => h("details", { class: "report by-size" },
+        h("summary", null, h("strong", null, g.first.person), h("span", { class: "size", "aria-hidden": "true" }, h("i", { style: `width:${(g.rows / reports[0].rows) * 100}%` })),
+          h("span", null, plural(g.rows, "trade")), h("span", { class: "sub" }, `Reported ${day(g.first.disclosedDate)}`)),
+        tradeTable(g.list, ""))),
+    ];
+  },
+
+  age() {
+    const win = windowOf(state.rows);
+    if (!win) return [say("No data is loaded yet")];
+    const rows = state.rows.filter((r) => r.disclosedDate >= win.start);
+    const { lagMedian, lateCount } = rowStats(rows);
+    const scale = Math.max(LATE_DAYS, lagMedian ?? 0);
+    const at = (days) => `left:${(days / scale) * 100}%`;
+    return [
+      say(lagMedian === null ? "The reports give no trade dates" : `About ${plural(lagMedian, "day")} old when it is reported`),
+      h("p", { class: "lede" }, `The law gives members up to ${LATE_DAYS} days to report a trade. The price has often moved by then.`),
+      lagMedian !== null && h("div", { class: "wait", role: "img", "aria-label": `The usual report comes ${lagMedian} days after the trade. The limit is ${LATE_DAYS} days.` },
+        h("strong", null, "Trade"), h("div", null, h("i", { style: `width:${(lagMedian / scale) * 100}%` }), h("b", { style: at(LATE_DAYS) })),
+        h("strong", null, `Usual report: day ${lagMedian}`), h("strong", null, `Limit: day ${LATE_DAYS}`)),
+      h("p", null, `${lateCount.toLocaleString("en-US")} of ${plural(rows.length, "trade")} reported since ${day(win.start)} came more than ${LATE_DAYS} days after the trade. A long wait is not proof that a rule was broken.`),
+    ];
+  },
+
+  trust() {
+    const src = (name) => state.status?.sources?.[name] ?? {};
+    const paper = (src("house").paperReportsSkipped ?? 0) + (src("senate").paperReportsSkipped ?? 0);
+    const fact = (title, ...text) => h("section", null, h("h2", { class: "say" }, title), h("p", null, text));
+    return [
+      say("Yes for who and when, less for how much"),
+      unhealthy() && h("p", { class: "note warn" }, "One source needs attention. ", h("a", { href: "#/sources" }, "Data health"), " says which one."),
+      h("div", { class: "facts" },
+        fact("Every trade links to its report", "The reports come from the House Clerk and the Senate. Nothing is taken from news sites."),
+        fact("Amounts are ranges", "A report says $1,001 to $15,000, never the exact sum. Any total here is an estimate."),
+        fact(`${plural(paper, "paper report")} ${paper === 1 ? "is" : "are"} missing`, "They are scanned pages that this desk cannot read. Their trades are not in any count."),
+        fact("A trade is not always the member's own", "Reports also cover a spouse, a child and joint accounts. Each trade says which."),
+        fact("Mistakes stay as filed", "A corrected report repeats the first one, so this desk skips it. A correction can be missing."),
+        fact("Older years can have gaps", "The lists for 1, 2 and 5 years use older reports. The Senate ones arrive a few each day.")),
+      h("p", null, h("a", { class: "button", href: "#/sources" }, "Open Data health")),
+    ];
+  },
+
+  more() {
+    const count = (n) => n.toLocaleString("en-US");
+    const of = (cls) => state.rows.filter((r) => r.assetClass === cls).length;
+    const fresh = state.readAt ? state.rows.filter(isNew).length : 0;
+    return [
+      say("Everything else"),
+      h("dl", { class: "more-list" }, [
+        ["today", "What changed since your last visit, and the members and companies you follow."],
+        ["inbox", fresh ? `${plural(fresh, "trade")} you have not marked as read.` : "Nothing new since you last marked the trades as read."],
+        ["watchlist", `Companies in the reports of the last ${RECENT_DAYS} days, in the order of a fixed rule. It is not a recommendation.`],
+        ["journal", "Write down your own trades and see your real result after fees."],
+        ["tape", `All ${count(state.rows.length)} trades reported since ${state.status ? firstYear() : "the start"}, with search and filters.`],
+        ["options", `${plural(of("option"), "option trade")}, one by one.`],
+        ["crypto", `${plural(of("crypto"), "crypto trade")}, one by one.`],
+        ["holdings", `${plural(state.holdings.length, "shareholding")} of UK members of Parliament. These are holdings, not trades.`],
+        ["sources", "The state of each source, the missing reports, and the trades that need care."],
+      ].map(([id, text]) => [h("dt", null, h("a", { href: `#/${id}` }, NAMES[id])), h("dd", null, text)])),
+    ];
+  },
+
   today() {
     const st = state.status;
     if (!st) return [h("h1", null, "Today"), h("p", { class: "note" }, "No data is loaded yet. ", h("a", { href: "#/sources" }, "Data health"), " says why.")];
@@ -772,7 +939,7 @@ const screens = {
         h("li", null, "Members of the US Congress must report the shares they buy and sell. This desk reads those official reports for you."),
         h("li", null, `A report can arrive up to ${LATE_DAYS} days after the trade. The price has often moved by the time you read it.`),
         h("li", null, "Amounts are ranges such as $1,001 to $15,000. Every dollar total here is an estimate."),
-        h("li", null, "The Watchlist is a reading list, not advice. \"Does it work?\" shows what such tickers did afterwards.")),
+        h("li", null, "The Watchlist is a reading list, not advice. \"Does copying them work?\" shows what such tickers did afterwards.")),
       h("button", { type: "button", onclick: () => { save("dd.guide.v1", true); render(); } }, "Got it, hide this"));
     return [
       h("div", { class: "hero" },
@@ -804,19 +971,6 @@ const screens = {
           h("ul", { class: "states" }, SOURCES.map(sourceLine)),
           coverageNote(),
           h("p", { class: "more" }, h("a", { href: "#/sources" }, "Open Data health")))),
-      h("details", null,
-        h("summary", null, "What each screen is"),
-        h("dl", { class: "screens" }, [
-          ["inbox", "Rows that this desk saw for the first time after you last marked them as read."],
-          ["watchlist", `Shares disclosed in the last ${RECENT_DAYS} days of the data, in the order of a fixed rule. It is not a recommendation.`],
-          ["results", "The record: what tickers did after a disclosure, against the S&P 500."],
-          ["journal", "Your own trades, typed by hand, and your real result after costs."],
-          ["tape", "Every US row, with filters."],
-          ["options", "Option disclosures. The watchlist does not count them."],
-          ["crypto", "Crypto disclosures. The watchlist does not count them."],
-          ["holdings", "UK registered shareholdings. They are holdings, not trades."],
-          ["sources", "The health of each source, the coverage, and the counts of rows that need care."],
-        ].map(([id, text]) => [h("dt", null, h("a", { href: `#/${id}` }, NAMES[id])), h("dd", null, text)]))),
     ];
   },
 
@@ -942,7 +1096,7 @@ const screens = {
           "Net estimated is buys minus sells at the middle of each range: an estimate, not a real amount. ",
           "\"Net buys\" hides tickers with a net of zero or less. \"2+ filers with buys\" also hides tickers with one filer with buys. \"All matches\" hides nothing. \"Net sells or zero\" shows only the tickers that \"Net buys\" hides. ",
           "State funds, trade quarter: the newest quarter of a trade in the window whose 13F is stored. Of the state funds with a 13F filing for that quarter and the quarter before, how many held more shares and how many held less at the end of it. Otherwise the state of the newest trade quarter: \"not published yet\" (the funds file a quarter up to 45 days after its end, and the SEC publishes the filings four times a year, so a quarter can wait some weeks more), \"not known yet\" (the quarter before is not stored) or \"not stored\". Not part of the order. ",
-          "Index funds, net shares: the shares that the 18 index funds added (inflow) and took off (outflow) from their report before to their newest report, added together, with an estimated dollar value under it. Shown on a screen 1,200 px wide or more; the Ticker screen always shows it. The tooltip gives inflow, outflow and the count of funds. An index fund holds what its index holds, so this follows money in and out of the funds, not a choice by a manager. Not part of the order. ",
+          "Index funds, net shares: the shares that the 18 index funds added (inflow) and took off (outflow) from their report before to their newest report, added together, with an estimated dollar value under it. Shown on a screen 1,600 px wide or more; the Ticker screen always shows it. The tooltip gives inflow, outflow and the count of funds. An index fund holds what its index holds, so this follows money in and out of the funds, not a choice by a manager. Not part of the order. ",
           `Disclosure lag: the median of the days from the reported trade date to the disclosure. The Ticker screen gives the range and the rows over ${LATE_DAYS} days. A long lag is not a finding about the law: the law also sets 30 days from the day the filer learns of the trade, and no report gives that day. `,
           "A lag of zero or less is counted as filed. Options and crypto are not counted.")),
       table(WATCH_HEAD, rows, empty, "watch"),
@@ -951,10 +1105,7 @@ const screens = {
 
   results() {
     const back = backData();
-    const head = [h("h1", null, "Does copying these trades work?"),
-      lede("This page checks the record. For each disclosure it takes the closing price of the share on the next trading day, and looks at the price 1, 3 and 6 months later. ",
-        "Each figure is the result of the share minus the result of the S&P 500 in the same days. Above zero means the share did better than the market.")];
-    if (!back) return [...head, h("p", { class: "note" }, "No price data is loaded yet. The data job reads the prices on each run. ", h("a", { href: "#/sources" }, "Data health"), " shows the state of the price source.")];
+    if (!back) return [say("Not known yet"), h("p", { class: "note" }, "No price data is loaded yet. The data job reads the prices on each run. ", h("a", { href: "#/sources" }, "Data health"), " shows the state of the price source.")];
     const p = state.prices;
     const best = bestView(back);
     const cell = (c) => h("td", { class: "result" }, h("div", null, c.n
@@ -969,9 +1120,18 @@ const screens = {
       h("td", { class: "asset what" }, g.name, g.id === best && h("span", { class: "tag best", title: BEST_TITLE }, "best record"), h("span", { class: "sub" }, `${plural(g.events, "event")}${g.noPrice ? `, ${plural(g.noPrice, "ticker")} with no price left out` : ""}`)),
       g.horizons.map(cell));
     const figures = (back.length + state.patternBack.length) * HORIZONS.length;
+    const cells = back.find((g) => g.id === "net").horizons;
+    const widest = Math.max(...cells.map((c) => Math.abs(c.mean ?? 0)), 0.001);
     return [
-      ...head,
-      recordNote(),
+      say(ANSWERS[overall(cells)]),
+      lede("We compared each company on the Watchlist with the S&P 500, the 500 largest US companies, over the same days. The line in the middle is the market. Trading costs are included."),
+      h("div", { class: "record-bars" }, cells.map((c, i) => h("div", null, h("strong", null, `After ${HORIZONS[i][0]}`),
+        h("div", { class: "against", "aria-hidden": "true" }, c.n > 0 && h("i", { class: c.mean < 0 ? "neg" : "pos", style: `width:${(Math.abs(c.mean) / widest) * 46}%` })),
+        h("p", null, c.n ? [h("strong", null, `${Math.abs(c.mean * 100).toFixed(1)}% ${c.mean < 0 ? "behind" : "ahead"}`), h("br"), PLAIN[verdict(c)]] : "No case is this old yet")))),
+      h("p", null, `This covers ${day(p.dates[0])} to ${day(p.dates[p.dates.length - 1])} only. A different time can give a different answer.`),
+      h("details", { class: "full" }, h("summary", null, "Show the full record"),
+      lede("For each disclosure this record takes the closing price of the share on the next trading day, and looks at the price 1, 3 and 6 months later. ",
+        "Each figure is the result of the share minus the result of the S&P 500 in the same days. Above zero means the share did better than the market."),
       table(head2, back.map(resultRow), "", "results"),
       h("h2", null, "Buys with a pattern flag"),
       h("p", { class: "muted" }, "Each share buy counts on the first day it carried the flag, with the rows known on that day. A later report can add a flag to an older buy, so that day can be weeks after the disclosure. ",
@@ -987,7 +1147,7 @@ const screens = {
         h("li", null, "A ticker counts each time it comes onto a view of the Watchlist. The list is replayed with the rows the desk knew on each day. A report that the desk first read more than a week after its disclosure (the first backfill) counts from its disclosure date, the day it was public on the official site."),
         h("li", null, `"Best record" marks the view that did better than the market in ${BEST_PERIODS} periods or more, with 30 cases or more in each, and worse in none. The mark does not choose the tab that opens. ${BEST_CHANCE}`),
         h("li", null, "Prices are daily closes from Yahoo Finance, adjusted for splits and dividends. It is not an official source. The market is the fund SPY."),
-        h("li", null, "The past does not tell the future. This is a record, not a forecast and not advice.")),
+        h("li", null, "The past does not tell the future. This is a record, not a forecast and not advice."))),
     ];
   },
 
@@ -1168,6 +1328,13 @@ const screens = {
       h("dt", null, "Paper reports skipped"), h("dd", null, `${src(name).paperReportsSkipped ?? "not known yet"}${paper}`),
       h("dt", null, "Holding rows"), h("dd", null, src(name).storedRows ?? "not known yet"),
     ];
+    const olderCounts = (name) => [
+      h("dt", null, "Reports read"), h("dd", null, src(name).storedReports ?? "not known yet"),
+      h("dt", null, "Reports not read yet"), h("dd", null, src(name).unreadReports ?? "not known yet"),
+      h("dt", null, "Paper reports skipped"), h("dd", null, src(name).paperReportsSkipped ?? "not known yet"),
+      h("dt", null, "Trades stored"), h("dd", null, src(name).storedRows ?? "not known yet"),
+      h("dt", null, "Oldest report"), h("dd", null, src(name).oldest ?? "none"),
+    ];
     const reports = (name) => [
       h("dt", null, "Rows stored"), h("dd", null, src(name).storedRows ?? 0),
       h("dt", null, "Reports stored"), h("dd", null, src(name).storedReports ?? 0),
@@ -1196,7 +1363,7 @@ const screens = {
       block("US Senate", "senate", "Senate eFD search, Periodic Transaction Reports", reports("senate")),
       block("UK House of Commons", "uk", "interests-api.parliament.uk, category Shareholdings, Open Parliament Licence v3.0",
         [h("dt", null, "Holdings stored"), h("dd", null, `${state.holdings.length} (holdings, not trades)`)]),
-      block("Prices", "prices", "Yahoo Finance, daily closing prices. Not an official source. Used by \"Does it work?\" and \"My trades\" only",
+      block("Prices", "prices", "Yahoo Finance, daily closing prices. Not an official source. Used by \"Does copying them work?\" and \"My trades\" only",
         [h("dt", null, "Tickers with prices"), h("dd", null, `${prices.storedTickers ?? 0} of ${prices.wantedTickers ?? "?"}`),
           h("dt", null, "Newest price"), h("dd", null, prices.newest ?? "none")]),
       block("Committees", "committees", "clerk.house.gov member data and the senate.gov committee lists. Official. Facts about members, read one time each day",
@@ -1214,6 +1381,8 @@ const screens = {
           h("dt", null, "Newest report"), h("dd", null, src("indexFunds").newest ?? "none"),
           h("dt", null, "Securities with a ticker"), h("dd", null, src("indexFunds").storedTickers ?? "not known yet"),
           h("dt", null, "Securities not matched yet"), h("dd", null, src("indexFunds").unmappedCusips ?? "not known yet")]),
+      block("Older US House reports", "history", "Clerk of the House, reports filed December 2021 to December 2025. Stocks, options and crypto only. Used by the 1, 2 and 5 year lists only: not by the Watchlist, All trades or \"Does copying them work?\"", olderCounts("history")),
+      block("Older US Senate reports", "historySenate", "Senate eFD search, the same dates and the same use. The job reads them in the Senate batch of 5 reports each run, after the newer reports", olderCounts("historySenate")),
       block("Annual holdings (House)", "annual", "disclosures-clerk.house.gov Annual Reports, official. What House members held at the end of the year, with a ticker, as a value range. Not trades. Shown on the Ticker and Person screens",
         [...annualCounts("annual"), h("dt", null, "Rows with a value not read"), h("dd", null, src("annual").unreadRows ?? "not known yet")]),
       block("Annual holdings (Senate)", "annualSenate", "efdsearch.senate.gov Annual Reports, official, the newest version of each. What senators held at the end of the year, with a ticker link, as a value range. Not trades. The job reads them in the Senate batch of 5 reports each run, after the trade reports. Shown on the Ticker and Person screens",
@@ -1270,14 +1439,21 @@ function coverageNote() {
 
 // ---------- shell ----------
 
-const NAV = [["today", "Today"], ["inbox", "New"], ["watchlist", "Watchlist"], ["results", "Does it work?"], ["journal", "My trades"],
-  ["tape", "All trades"], ["options", "Options"], ["crypto", "Crypto"], ["holdings", "UK holdings"], ["sources", "Data health"]];
-const NAMES = Object.fromEntries(NAV);
+// The menu: each item is a question, and its screen answers it. The other screens are listed on "more".
+const NAV = [["most", "What do members buy and sell most?"], ["week", "Who reported trades this week?"], ["results", "Does copying them work?"],
+  ["age", "How old is this news?"], ["trust", "Can I trust these numbers?"], ["more", "Where is everything else?"]];
+const NAMES = { ...Object.fromEntries(NAV), today: "Today", inbox: "New", watchlist: "Watchlist", journal: "My trades",
+  tape: "All trades", options: "Options", crypto: "Crypto", holdings: "UK holdings", sources: "Data health" };
+const menu = document.getElementById("menu"); // on a phone the questions fold away after a choice
+const openMenu = (open) => menu.setAttribute("aria-expanded", String(open));
+menu.addEventListener("click", () => openMenu(menu.getAttribute("aria-expanded") !== "true"));
+document.getElementById("nav").addEventListener("click", () => openMenu(false)); // also for the question that is open already
+openMenu(!location.hash);
 
 function route() {
   const [path, query = ""] = location.hash.replace(/^#\/?/, "").split("?");
   const [name, ...rest] = path.split("/");
-  return { name: screens[name] ? name : "today", arg: decodeURIComponent(rest.join("/")), query };
+  return { name: Object.hasOwn(screens, name) ? name : "most", arg: decodeURIComponent(rest.join("/")), query };
 }
 
 const SOURCES = [["house", "House"], ["senate", "Senate"], ["uk", "UK"]];
@@ -1287,25 +1463,17 @@ const unhealthy = () => Boolean(state.local.failedAt) || isStale() || Object.val
 function render() {
   const { name, arg } = route();
   const st = state.status;
-  const fresh = state.readAt ? state.rows.filter(isNew).length : 0;
 
-  // The detail of a failure is on the Data health screen only. The other screens show a dot on that item.
+  // The detail of a failure is on the Data health screen only. The menu shows a dot on the question that leads there.
+  const here = NAV.some(([id]) => id === name) ? name : "more"; // the other screens belong to the last question
   document.getElementById("nav").replaceChildren(
-    ...NAV.map(([id, label]) => h("a", { href: `#/${id}`, class: id === name ? "on" : null, "aria-current": id === name ? "page" : null },
+    ...NAV.map(([id, label]) => h("a", { href: `#/${id}`, class: id === here ? "on" : null, "aria-current": id === name ? "page" : null },
       label,
-      id === "inbox" && fresh > 0 ? h("span", { class: "count" }, fresh) : null,
-      id === "sources" && unhealthy() ? h("span", { class: "dot", role: "img", "aria-label": "A source needs attention", title: "A source needs attention" }) : null)));
-
-  // On a phone the menu is wider than the screen: bring the open tab into view. scrollLeft moves the menu only, never the page.
-  const nav = document.getElementById("nav");
-  const tab = nav.querySelector(".on");
-  if (tab) nav.scrollLeft = tab.offsetLeft - nav.offsetLeft - (nav.clientWidth - tab.offsetWidth) / 2;
+      id === "trust" && unhealthy() ? h("span", { class: "dot", role: "img", "aria-label": "A source needs attention", title: "A source needs attention" }) : null)));
 
   document.getElementById("status").textContent = state.busy ? "Checking for updates"
-    : `${state.rows.length.toLocaleString("en-US")} rows · data from ${when(st?.generatedAt)}`;
+    : `${plural(state.rows.length, "trade")}. Data from ${when(st?.generatedAt)}. Notes from public records, not advice.`;
   document.title = `${NAMES[name] ?? arg} · Disclosure Desk`;
-
-  document.documentElement.style.setProperty("--head", `${document.querySelector("header").offsetHeight}px`);
 
   // Keep the search box focused while the user types.
   const active = document.activeElement;
@@ -1344,6 +1512,7 @@ document.getElementById("refresh").addEventListener("click", () => refresh(refre
 function applyRoute() {
   const { name, arg, query } = route();
   // An address with no query keeps the filters in memory. Then the screen writes them into the address.
+  if (name === "most" && query) Object.assign(mostView, readQuery(query, MOST_DEFAULTS));
   if (name === "tape" && query) Object.assign(filters, readQuery(query, TAPE_DEFAULTS));
   if (name === "watchlist" && query) Object.assign(watchView, readQuery(query, WATCH_DEFAULTS));
   if (name === "tape" && FLAGS[arg]) Object.assign(filters, { flag: arg, cls: "all" });
@@ -1351,7 +1520,7 @@ function applyRoute() {
   render();
   scrollTo(0, 0);
 }
-addEventListener("hashchange", applyRoute);
+addEventListener("hashchange", () => { openMenu(false); applyRoute(); });
 
 // ---------- keyboard shortcuts. The key map is keyAction() in core.js ----------
 

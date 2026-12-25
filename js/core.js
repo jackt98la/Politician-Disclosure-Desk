@@ -219,6 +219,110 @@ export function rowFlags(r) {
   return flags;
 }
 
+// ---------- the most bought and sold: the first screen. It does not change watchlist() or its order. ----------
+
+/** The periods of the lists: id, label, days before the newest report. Counted by the day of the report. */
+export const PERIODS = [["recent", "Recent", 30], ["quarter", "Quarter", 90], ["half", "Half year", 182], ["year", "1 year", 365], ["two", "2 years", 730], ["five", "5 years", 1826]];
+/** What the lists show: id, label, asset class of the rows. */
+export const KINDS = [["stock", "Stocks", "equity"], ["option", "Options", "option"], ["crypto", "Crypto", "crypto"]];
+export const TOP_ROWS = 5; // names in each list, and trades shown for each name
+
+export const daysBefore = (iso, days) => new Date(toDay(iso) - days * DAY_MS).toISOString().slice(0, 10);
+
+const SHARE_TYPE = /[\s,-]*\b((Sponsored |Unsponsored )?(American Depositary|ADR\b|ADS\b)|Class [A-C]\b|Series [A-C]\b|(New )?Common (Stock|Shares|Units)|Ordinary Shares|Capital Stock|Depositary (Shares|Receipts?)).*$/is;
+const COMPANY_FORM = /,? (& Company|Inc\.?|Incorporated|Corporation|Corp\.?|plc|LLC|Ltd\.?|Limited|N\.V\.|Companies, Inc\.)$/i;
+
+/** "Microsoft Corporation - Common Stock" -> "Microsoft". Only the words that name a share type or a company form go. */
+export function plainName(assetName) {
+  const name = assetName.replace(/ · .*$/s, "").replace(/\s*Option Type:.*$/is, "").replace(/\s*\(The\)/i, "").replace(/^[A-Z.]{1,5} - (?=\S)/, "")
+    .replace(SHARE_TYPE, "").replace(/[\s,-]+$/, "").replace(COMPANY_FORM, "").replace(/[\s,]+$/, "");
+  return name ? name.replace(/^[a-z](?![A-Z])/, (c) => c.toUpperCase()) : assetName; // "iShares" stays
+}
+
+const COINS = [["BTC", "Bitcoin", /\bBTC\b|^bitcoin(?! cash)/i], ["ETH", "Ether", /\bETH\b|^ether(eum)?\b(?! classic)/i], ["USDC", "USD Coin", /\bUSDC\b|^usd coin/i],
+  ["LTC", "Litecoin", /\bLTC\b|litecoin/i], ["SOL", "Solana", /\bSOL\b|solana/i], ["DOGE", "Dogecoin", /\bDOGE\b|dogecoin/i], ["XRP", "XRP", /\bXRP\b|ripple/i], ["ADA", "Cardano", /\bADA\b|cardano/i]];
+
+// The same company under its old share code: a change of code only, never a merger. The rows stay as filed.
+const RENAMED = { FB: "META", SQ: "XYZ", FI: "FISV", MMC: "MRSH", PEAK: "DOC", BLL: "BALL", ANTM: "ELV", VIAC: "PARA", ABC: "COR", BRP: "BWIN", CNHI: "CNH" };
+
+/** What a row is counted under. A share with no ticker (a bank note) gives null. */
+function tradedThing(r) {
+  const ticker = Object.hasOwn(RENAMED, r.ticker ?? "") ? RENAMED[r.ticker] : r.ticker;
+  if (r.assetClass === "equity") return ticker ? { key: ticker, ticker, tail: "" } : null;
+  if (r.assetClass === "option") {
+    const type = /\bputs?\b/i.test(r.assetName) ? "put " : /\bcalls?\b/i.test(r.assetName) ? "call " : "";
+    return { key: `${ticker ?? plainName(r.assetName)}|${type}`, ticker, tail: ` ${type}options` };
+  }
+  const coin = COINS.find(([code, , words]) => r.ticker === code || words.test(r.assetName));
+  return { key: coin?.[0] ?? r.ticker ?? r.assetName.toLowerCase(), ticker: null, tail: "", name: coin?.[1] };
+}
+
+/**
+ * The names with the most reported money (`by` "money": the middle of each range, added up) or the most members (`by` "members"),
+ * for the rows of one kind disclosed on or after `start`. Each entry has the lowest and the highest total of its ranges.
+ */
+export function mostTraded(rows, kind, start, by = "money") {
+  const cls = KINDS.find(([id]) => id === kind)[2];
+  const used = rows.filter((r) => r.assetClass === cls && r.disclosedDate >= start && r.amountMin != null && ["buy", "sell"].includes(r.side) && tradedThing(r));
+  // An older row has the id of a member who has left. A newer row of the same member can have only the name.
+  const ids = new Map(rows.filter((r) => r.personId).map((r) => [r.person, r.personId]));
+  const names = new Map(); // key -> how often each name is used: a long comment of a report can stand in a name, the usual one is clean
+  for (const r of used) {
+    const { key, tail, name } = tradedThing(r);
+    const plain = name ?? (tail ? plainName(r.assetName).replace(/\s+(call|put)s?( options?)?$/i, "") + tail : plainName(r.assetName));
+    if (!names.has(key)) names.set(key, new Map());
+    names.get(key).set(plain, (names.get(key).get(plain) ?? 0) + 1);
+  }
+  const usual = (key) => [...names.get(key)].reduce((best, x) => (x[1] > best[1] ? x : best))[0];
+  const list = (side) => {
+    const groups = new Map();
+    for (const r of used.filter((x) => x.side === side)) {
+      const { key, ticker } = tradedThing(r);
+      if (!groups.has(key)) groups.set(key, { key, ticker, name: usual(key), low: 0, high: 0, middle: 0, open: false, people: new Set(), rows: [] });
+      const g = groups.get(key);
+      g.low += r.amountMin;
+      g.high += r.amountMax ?? r.amountMin;
+      g.open ||= r.amountMax == null;
+      g.middle += midpoint(r);
+      g.people.add(r.personId ?? ids.get(r.person) ?? r.person);
+      g.rows.push(r);
+    }
+    const money = (a, b) => b.middle - a.middle;
+    const members = (a, b) => b.members - a.members;
+    const [first, second] = by === "members" ? [members, money] : [money, members];
+    return [...groups.values()].map(({ people, ...g }) => ({ ...g, members: people.size, rows: g.rows.sort((a, b) => midpoint(b) - midpoint(a) || b.disclosedDate.localeCompare(a.disclosedDate)) }))
+      .sort((a, b) => first(a, b) || second(a, b) || a.key.localeCompare(b.key)).slice(0, TOP_ROWS);
+  };
+  return { buys: list("buy"), sells: list("sell"), trades: used.length };
+}
+
+/** The answer in one sentence, for the top of the first screen. */
+export function mostHeadline({ buys, sells, trades }, kind, by) {
+  if (!trades) return `No ${kind} trades were reported in this period`;
+  if (kind === "crypto" && trades < 10) return `Only ${trades} crypto trade${trades === 1 ? " was" : "s were"} reported in this period`;
+  const [a, b] = [buys[0]?.name, sells[0]?.name];
+  const was = kind === "option" ? "were" : "was";
+  if (!a || !b) return `${a ?? b} ${was} ${a ? "bought" : "sold"} the most`;
+  if (by === "members") return a === b ? `${a} had the most members buying, and the most selling` : `${a} had the most members buying, ${b} the most selling`;
+  return a === b ? `${a} ${kind === "option" ? "lead" : "leads"} both lists` : `${a} ${was} bought the most, ${b} ${was} sold the most`;
+}
+
+/** A total of ranges in short words: "$48,000 to $195,000", "$10.6 to $51.7 million". */
+export function totalRange({ low, high, open }) {
+  const small = (n) => `$${(Math.round(n / 1000) * 1000).toLocaleString("en-US")}`;
+  const big = (n) => (n / 1e6).toFixed(1);
+  const text = low >= 1e6 ? `$${big(low)} to $${big(high)} million` : `${small(low)} to ${high >= 1e6 ? `$${big(high)} million` : small(high)}`;
+  return open ? `${text} or more` : text;
+}
+
+/** The rows of history.json, in the shape of the other rows. A row with a link off the official hosts is dropped. */
+export function historyRows(data) {
+  return data.rows.map(([doc, assetName, ticker, assetClass, side, owner, tradeDate, amountMin, amountMax], i) => {
+    const { person, personId, party, chamber, filed, url } = data.reports[doc] ?? {};
+    return { person, personId, party, chamber, jurisdiction: "US", assetName, ticker, assetClass, side, owner, tradeDate, disclosedDate: filed, amountMin, amountMax, filingUrl: url, filingId: `${doc}:${i}` };
+  }).filter(validRow);
+}
+
 // ---------- back-test. It reads daily closing prices. It does not change watchlist() or its order. ----------
 
 export const HORIZONS = [["1 month", 21], ["3 months", 63], ["6 months", 126]]; // trading days
@@ -593,7 +697,7 @@ export function sortRows(rows, key, dir) {
 
 // ---------- keyboard shortcuts ----------
 
-const GO_KEYS = { t: "today", n: "inbox", w: "watchlist", r: "results", m: "journal", a: "tape" };
+const GO_KEYS = { b: "most", t: "today", n: "inbox", w: "watchlist", r: "results", m: "journal", a: "tape" };
 const ONE_KEYS = { "/": "search", j: "next", k: "previous", Enter: "open", "?": "help" };
 
 /** The keys and what they do, for the list that "?" shows. */

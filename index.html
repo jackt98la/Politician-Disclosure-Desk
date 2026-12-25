@@ -10,13 +10,14 @@
 <body>
 <header>
   <div class="bar">
-    <strong class="brand">Disclosure Desk</strong>
-    <span id="status" class="status" role="status"></span>
-    <span class="grow"></span>
+    <a class="brand" href="#/most">Disclosure Desk</a>
     <button id="refresh" type="button">Refresh</button>
     <button id="theme" type="button" aria-label="Switch between light and dark">Theme</button>
   </div>
-  <nav id="nav" aria-label="Screens"></nav>
+  <button id="menu" type="button" aria-expanded="true" aria-controls="nav">Questions</button>
+  <p class="ask" id="ask">What do you want to know?</p>
+  <nav id="nav" aria-labelledby="ask"></nav>
+  <p id="status" class="status" role="status"></p>
 </header>
 <main id="view"></main>
 <footer>Research notes from public STOCK Act disclosures. Reports arrive weeks after the trade, and amounts are ranges. This is not investment advice.</footer>
